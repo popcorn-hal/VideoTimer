@@ -11,8 +11,8 @@ using System.Security.Cryptography;
 using System.Linq;
 
 [assembly: System.Reflection.AssemblyProduct("VideoTimer")]
-[assembly: System.Reflection.AssemblyFileVersion("0.9.2.0")]
-[assembly: System.Reflection.AssemblyVersion("0.9.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.9.3.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.3.0")]
 
 partial class MainWindow:Form {
  [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr h,int id,int mods,int key);
@@ -20,6 +20,17 @@ partial class MainWindow:Form {
  static string home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LOLMarker");
  #if SMOKE
  static int Smoke(){
+  var edge=new Press();
+  if(!edge.Native(10)||edge.Sample(true,true,20)||edge.Sample(true,true,90))return 41;
+  edge.Sample(false,false,100);
+  if(!edge.Sample(true,true,120)||edge.Native(117)||edge.Sample(true,true,300))return 42;
+  edge.Sample(false,false,320);
+  if(edge.Sample(true,false,360)||edge.Sample(true,true,400))return 43;
+  edge.Sample(false,false,420);
+  if(!edge.Sample(true,true,440)||edge.Sample(true,true,900))return 44;
+  edge.Sample(false,false,920);
+  if(!edge.Native(930)||!edge.Native(950))return 45;
+  Console.WriteLine("PASS missing native events, both delivery orders, hold, rapid taps, modifiers");
   home=Path.Combine(Path.GetTempPath(),"MarkerUi-"+Guid.NewGuid());
   Directory.CreateDirectory(home);config=Path.Combine(home,"settings");
   wake=new EventWaitHandle(false,EventResetMode.AutoReset);
@@ -79,6 +90,25 @@ partial class MainWindow:Form {
    Console.WriteLine("PASS RegisterHotKey");}
    w.run.SelectedIndex=1;w.Fire(1);
    if(!SpinWait.SpinUntil(()=>w.busy,3000))return 1;
+   // Drop all native events. Feed only sampled states through the real
+   // binding filter, dispatcher, session queue and history.
+   var beforeCodes=w.codes;var beforeIds=w.ids;
+   simulated=new int[0];
+   foreach(int code in new[]{(int)(Keys.Alt|Keys.F1),5,6}){
+    w.codes=new[]{0,0,code,0,0};w.ids=new[]{0,0,Side(code)?-code:123,0,0};
+    w.ResetInput();
+    if(!w.fallback.Enabled)return 46;
+    if(!Side(code)){
+     simulated=new[]{18,112,16};w.CheckBindings(null,null);
+     simulated=new int[0];w.CheckBindings(null,null);
+    }
+    simulated=Side(code)?new[]{code}:new[]{18,112};
+    for(int n=0;n<8;n++)w.CheckBindings(null,null);
+    simulated=new int[0];w.CheckBindings(null,null);
+   }
+   w.codes=beforeCodes;w.ids=beforeIds;simulated=null;w.ResetInput();
+   if(!SpinWait.SpinUntil(()=>w.visibleSession!=null&&w.visibleSession.Rows().Length==3,3000))return 47;
+   Console.WriteLine("PASS Alt+F1, XButton1, XButton2: exactly three marks without native notifications");
    var samples=new long[1000];
    for(int i=0;i<samples.Length;i++){
     long before=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -87,14 +117,14 @@ partial class MainWindow:Form {
    }
    w.Fire(5);
    if(!SpinWait.SpinUntil(()=>w.quit,3000))return 2;
-   if(w.visibleSession==null||w.visibleSession.Rows().Length!=1000||!w.visibleSession.Rows()[0].StartsWith("1000 |"))return 23;
+   if(w.visibleSession==null||w.visibleSession.Rows().Length!=1003||!w.visibleSession.Rows()[0].StartsWith("1003 |"))return 23;
    w.rememberMode=w.startHidden=w.light=w.skipDialog=true;w.SavePrefs();
    w.light=false;w.ReadPrefs();if(!w.light||w.lastMode!=1||!w.startHidden||!w.skipDialog)return 24;
    foreach(string st in new[]{"等待录制","录制中","已暂停","等待 OBS 启动","连接失败"}){
     w.state="OBS   /   "+st;w.Indicator();
     if(!w.status.Text.Contains(st=="连接失败"?"正在重连":st))return 25;
    }
-   w.ToggleHistory();if(!w.expanded||w.list.Items.Count!=1000)return 26;
+   w.ToggleHistory();if(!w.expanded||w.list.Items.Count!=1003)return 26;
    w.ToggleHistory();if(w.expanded)return 27;
    Console.WriteLine("PASS history, collapse, preferences, five states");
    w.tray.Dispose();
@@ -278,6 +308,7 @@ partial class MainWindow:Form {
   RenderKeys();
  }
  void RenderKeys(){
+  ResetInput();
   if(capture==null&&!codes.Any(Side))MouseInput(false);
   for(int i=1;i<=4;i++)
    buttons[i].Text=names[i]+"     "+(!Allowed(i)?"OBS 控制":ids[i]==0&&desired[i]!=0?Caption(desired[i])+" 不可用":Caption(codes[i]));
@@ -361,9 +392,70 @@ partial class MainWindow:Form {
    panel.CreateControl();Preview(panel,"shortcuts.png");
    #else
    if(!MouseInput(true))error.Text="鼠标侧键不可用";
-   try{panel.ShowDialog(this);}finally{capture=null;if(!codes.Any(Side))MouseInput(false);}
+   fallback.Stop();try{panel.ShowDialog(this);}finally{capture=null;ResetInput();if(!codes.Any(Side))MouseInput(false);}
    #endif
   }
+ }
+ // Poll only active bindings. Native messages remain the fast path for short taps.
+ [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+ [DllImport("user32.dll")] static extern int GetMessageTime();
+ #if SMOKE
+ static int[] simulated;
+ #endif
+ static bool Down(int key){
+  #if SMOKE
+  if(simulated!=null)return Array.IndexOf(simulated,key)>=0;
+  #endif
+  return GetAsyncKeyState(key)<0;
+ }
+ static int ModifiersNow(){
+  return (Down(18)?(int)Keys.Alt:0)|(Down(16)?(int)Keys.Shift:0)|
+         (Down(17)?(int)Keys.Control:0)|((Down(91)||Down(92))?1:0);
+ }
+ sealed class Press {
+  bool held,waitingNative;
+  int pollTime;
+  public void Reset(bool down){held=down;waitingNative=false;}
+  public bool Sample(bool down,bool matches,int now){
+   bool rising=down&&!held;
+   held=down;
+   if(!rising||!matches)return false;
+   waitingNative=true;pollTime=now;
+   return true;
+  }
+  public bool Native(int stamp){
+   // WM_HOTKEY and raw mouse down are already single-shot. A queued
+   // message for a sampled edge predates the poll (allow one clock tick).
+   bool duplicate=waitingNative&&unchecked(stamp-pollTime)<=16;
+   waitingNative=false;
+   if(!duplicate)held=true;
+   return !duplicate;
+  }
+ }
+ readonly Press[] presses={null,new Press(),new Press(),new Press(),new Press()};
+ readonly System.Windows.Forms.Timer fallback=new System.Windows.Forms.Timer{Interval=16};
+ void ResetInput(){
+  fallback.Stop();
+  bool any=false;
+  for(int i=1;i<=4;i++){
+   bool active=ids[i]!=0&&codes[i]!=0&&Allowed(i);
+   presses[i].Reset(active&&Down(codes[i]&65535));
+   any|=active;
+  }
+  if(any&&capture==null)fallback.Start();
+ }
+ void CheckBindings(object sender,EventArgs args){
+  if(capture!=null)return;
+  for(int i=1;i<=4;i++){
+   int code=codes[i];
+   if(code==0||ids[i]==0||!Allowed(i))continue;
+   bool down=Down(code&65535);
+   if(presses[i].Sample(down,down&&(Side(code)||ModifiersNow()==(code&~65535)),Environment.TickCount))Fire(i);
+  }
+ }
+ void NativePress(int i){
+  if(capture!=null){capture(codes[i]);return;}
+  if(presses[i].Native(GetMessageTime()))Fire(i);
  }
  void Fire(int i){
   if(!Allowed(i))return;
@@ -374,7 +466,7 @@ partial class MainWindow:Form {
   if(m.Msg==0xff&&mouseOn)RawMouse(m.LParam);
   if(m.Msg==0x312){
    int i=Array.IndexOf(ids,m.WParam.ToInt32());
-   if(i>0&&codes[i]!=0){if(capture!=null)capture(codes[i]);else Fire(i);}
+   if(i>0&&codes[i]!=0)NativePress(i);
    return;
   }
   base.WndProc(ref m);
@@ -460,7 +552,7 @@ partial class MainWindow:Form {
   }
  }
  MainWindow(){
-  ReadPrefs();Palette();Text="VideoTimer    0.9.2";Font=new Font("Microsoft YaHei UI",10);
+  fallback.Tick+=CheckBindings;ReadPrefs();Palette();Text="VideoTimer    0.9.3";Font=new Font("Microsoft YaHei UI",10);
   ClientSize=new Size(600,487);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
   Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Theme(this);StartPosition=FormStartPosition.CenterScreen;
   run.DrawMode=DrawMode.OwnerDrawFixed;run.ItemHeight=25;
@@ -577,7 +669,7 @@ partial class MainWindow:Form {
   AddClosePrefs();
   tray.ContextMenuStrip.Items.Add("保存并退出",null,delegate{ShowWindow();Fire(5);});
   FormClosing+=(a,b)=>{if(!quit&&b.CloseReason==CloseReason.UserClosing){b.Cancel=true;if(!asking)BeginInvoke((Action)RequestClose);}};
-  FormClosed+=delegate{MouseInput(false);tray.Dispose();foreach(int id in ids)if(id>0)UnregisterHotKey(Handle,id);if(obs!=null)obs.cancel.Cancel();};
+  FormClosed+=delegate{fallback.Dispose();MouseInput(false);tray.Dispose();foreach(int id in ids)if(id>0)UnregisterHotKey(Handle,id);if(obs!=null)obs.cancel.Cancel();};
   var timer=new System.Windows.Forms.Timer{Interval=250};
   #if !PREVIEW
   timer.Tick+=delegate{
@@ -664,6 +756,7 @@ partial class MainWindow:Form {
   Environment.ExitCode=Smoke();
   return;
   #else
+  if(RelaunchIfRequested())return;
   bool first;
   using(wake=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\LOLMarker03",out first)){
    if(!first){wake.Set();MessageBox.Show("打点工具已在运行。若要切换版本，请先从托盘保存并退出旧版。","VideoTimer");return;}

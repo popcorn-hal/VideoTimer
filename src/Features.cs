@@ -50,23 +50,40 @@ partial class MainWindow {
   if(IsHandleCreated){int on=light?0:1;DwmSetWindowAttribute(Handle,20,ref on,4);}
   Invalidate(true);
  }
+ static string AdminFlag {get{return Path.Combine(home,"admin-start");}}
+ static bool RelaunchIfRequested(){
+  if(!File.Exists(AdminFlag))return false;
+  try{
+   using(var identity=System.Security.Principal.WindowsIdentity.GetCurrent()){
+    if(new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))return false;
+   }
+   if(Array.IndexOf(Environment.GetCommandLineArgs(),"--admin-requested")>=0)return false;
+   using(var child=Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--admin-requested"){UseShellExecute=true,Verb="runas",WorkingDirectory=Application.StartupPath})){
+    return child!=null;
+   }
+  }catch(Exception ex){
+   MessageBox.Show("本次使用普通权限启动。游戏内快捷键可能受限。\n"+ex.Message,"VideoTimer");
+   return false;
+  }
+ }
  void Options(){
-  using(var f=new Form{Text="VideoTimer   /   偏好设置",Font=Font,ClientSize=new Size(466,387),FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false}){
+  using(var f=new Form{Text="VideoTimer   /   偏好设置",Font=Font,ClientSize=new Size(466,430),FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false}){
    Theme(f);
-   string[] labels={"浅色主题（取消勾选使用深色）","登录 Windows 时启动 VideoTimer","启动后隐藏到系统托盘","记住上次使用的模式","已保存配置时，启动跳过 OBS 端口弹窗"};
-   bool[] values={light,autoRun,startHidden,rememberMode,skipDialog};
-   CheckBox[] boxes=new CheckBox[5];
-   for(int i=0;i<5;i++){
+   string[] labels={"浅色主题（取消勾选使用深色）","登录 Windows 时启动 VideoTimer","启动后隐藏到系统托盘","记住上次使用的模式","已保存配置时，启动跳过 OBS 端口弹窗","以管理员身份启动（游戏快捷键兼容，下次启动生效）"};
+   bool[] values={light,autoRun,startHidden,rememberMode,skipDialog,File.Exists(AdminFlag)};
+   CheckBox[] boxes=new CheckBox[values.Length];
+   for(int i=0;i<values.Length;i++){
     var b=boxes[i]=new CheckBox{Text=labels[i],Checked=values[i]};
     b.SetBounds(24,16+i*43,418,35);f.Controls.Add(b);
    }
-   var note=new Label{Text="仅在勾选后启用启动选项。隐藏启动时使用上次保存的连接配置，双击托盘图标可恢复窗口。",ForeColor=muted};
-   note.SetBounds(24,242,418,64);f.Controls.Add(note);
-   var save=new Tile{Accent=true,Text="保存设置"};save.SetBounds(297,317,143,44);f.Controls.Add(save);
+   var note=new Label{Text="管理员模式启动时可能需要 Windows 确认，登录自启也一样。取消后以普通权限运行。",ForeColor=muted};
+   note.SetBounds(24,285,418,64);f.Controls.Add(note);
+   var save=new Tile{Accent=true,Text="保存设置"};save.SetBounds(297,360,143,44);f.Controls.Add(save);
    save.Click+=delegate{
     try{
      if(boxes[1].Checked!=autoRun)Startup(boxes[1].Checked);
      light=boxes[0].Checked;startHidden=boxes[2].Checked;rememberMode=boxes[3].Checked;skipDialog=boxes[4].Checked;
+     if(boxes[5].Checked)File.WriteAllText(AdminFlag,"1");else if(File.Exists(AdminFlag))File.Delete(AdminFlag);
      SavePrefs();Palette();RefreshUI();f.Close();
     }catch(Exception ex){MessageBox.Show(f,ex.Message);}
    };
@@ -108,7 +125,7 @@ partial class MainWindow {
   foreach(int key in new[]{5,6}){
    if((flags&(key==5?64:256))==0)continue;
    if(capture!=null)capture(key);
-   else{int i=Array.IndexOf(codes,key);if(i>0)Fire(i);}
+   else{int i=Array.IndexOf(codes,key);if(i>0)NativePress(i);}
   }
  }
  static bool ObsRunning(){
